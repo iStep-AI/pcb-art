@@ -43,6 +43,7 @@ def _svg_to_image(path: str) -> Image.Image:
         return Image.open(io.BytesIO(png))
     except Exception as e:      # ImportError, or OSError when the Cairo C library is missing
         err = str(e).splitlines()[0][:120]
+    path = os.path.abspath(path)      # never starts with "-": it cannot be read as an option by the helper tools
     with tempfile.TemporaryDirectory() as td:
         out = os.path.join(td, "logo.png")
         cmds = []

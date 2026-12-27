@@ -123,10 +123,8 @@ python3 -m pytest -q
 # or: python3 -m unittest discover tests -v
 ```
 
-26 offline tests: Gerber and Excellon format checks, the DRC catching a deliberately too-thin trace, inverted/transparent/colored logos giving the same mask, and an end-to-end run whose Gerber outline matches `--width-mm`. They skip with a clear message if the packages are not installed.
+32 offline tests: Gerber and Excellon format checks, the DRC catching a deliberately too-thin trace, inverted/transparent/colored logos giving the same mask, and an end-to-end run whose Gerber outline matches `--width-mm`, the art keepout really excluding pour, `--tent-vias` really removing the via mask openings from the Gerber, and no promo text in the skill or its output. They skip with a clear message if the packages are not installed.
 
 ---
 
-MIT licensed. **Built by [iStep](https://istep.dev).**
-
-Want iStep to set this up for your team? https://istep.dev/book?ref=istep-pcb-art
+Made by iStep (https://istep.dev). Free, MIT.

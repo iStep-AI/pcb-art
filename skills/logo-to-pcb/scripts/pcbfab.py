@@ -39,8 +39,9 @@ def octi(pts):
     return out
 
 class Board:
-    def __init__(self, w_mm, h_mm, mask="green", seed=1, corner_mm=3.0):
+    def __init__(self, w_mm, h_mm, mask="green", seed=1, corner_mm=3.0, tent_vias=False):
         random.seed(seed); np.random.seed(seed)
+        self.tent_vias = bool(tent_vias)   # True: no solder-mask opening over any decorative/stitching via
         self.wmm, self.hmm, self.corner = w_mm, h_mm, corner_mm
         self.W, self.H = int(mm(w_mm)), int(mm(h_mm))
         self.pal = MASKS[mask]
@@ -53,6 +54,8 @@ class Board:
         self.b_gap = np.zeros((self.H, self.W), bool)
         self.b_mo = np.zeros((self.H, self.W), bool)
         self.b_silk = np.zeros((self.H, self.W), bool)
+        self.keepout = np.zeros((self.H, self.W), bool)   # art_region(): no pour on either side inside this
+        self.via_pts = []          # (x_px, y_px, pad_radius_px) of every via, to prove tenting in finalize()
         D = ImageDraw.Draw
         self.dcu, self.dgap, self.dmo, self.dsilk, self.dbcu, self.dbmo, self.dart = map(D, (self.cu, self.gap, self.mo, self.silk, self.bcu, self.bmo, self.art_cu))
         self.drills = []           # (x_px, y_px, drill_mm, plated)
@@ -106,7 +109,8 @@ class Board:
         r = mm(d) / 2
         for dr in (self.dcu, self.dbcu): dr.ellipse([x - r, y - r, x + r, y + r], fill=255)
         g = r + mm(0.25); self.dgap.ellipse([x - g, y - g, x + g, y + g], fill=255)
-        if not tented:
+        self.via_pts.append((x, y, r))
+        if not (tented or self.tent_vias):
             m = r + mm(0.05)
             self.dmo.ellipse([x - m, y - m, x + m, y + m], fill=255)
         self.drills.append((x, y, drill, True))
@@ -501,8 +505,10 @@ class Board:
         return ndi.distance_transform_edt(~m) <= mm(r_mm)
 
     def art_region(self, mask_full, clear=0.5):
-        """Reserve an art region: no auto parts/buses, no pour inside its clearance halo."""
+        """Reserve an art region: no auto parts/buses (placement), and no copper pour on either side
+        within `clear` mm of it (applied in finalize(): front pour, back pour and stitching vias)."""
         self.mark_mask_px(mask_full, clear + .3)
+        self.keepout |= self._grow(mask_full.astype(bool), clear)
 
     def art_copper(self, mask_full, exposed=True, halo=0.45):
         """Top-side art copper: its own pour clearance (halo, mm) and optional mask opening."""
@@ -579,11 +585,13 @@ class Board:
         k = Image.new("L", (W, H), 0)
         ImageDraw.Draw(k).rounded_rectangle([mm(.8), mm(.8), W - mm(.8), H - mm(.8)], mm(self.corner), fill=255)
         edge = np.array(k) == 0                     # True outside the pour area
-        gap = np.array(self.gap) > 127
+        gap = (np.array(self.gap) > 127) | self.keepout
         cu = np.array(self.cu) > 127
         bkeep = self._grow(self.b_art, 1.0) if self.b_art.any() else None
         silk_any = (np.array(self.silk) > 127) | self.b_silk
         skeep = self._grow(silk_any, 0.7) if silk_any.any() else None     # no vias through silkscreen
+        # tented boards: never put a stitching via inside an art mask opening (it would show through)
+        mkeep = self._grow(np.array(self.mo) > 127, 0.4) if (self.tent_vias and (np.array(self.mo) > 127).any()) else None
         if pour:
             pr = ~gap & ~edge
             pr = ndi.binary_opening(pr, iterations=int(mm(.12)))       # no slivers
@@ -595,7 +603,8 @@ class Board:
             for yy in range(0, ps.shape[0], st):
                 for xx in range((yy // st % 2) * st // 2, ps.shape[1], st):
                     if ps[yy, xx] and not (bkeep is not None and bkeep[yy * G, xx * G]) \
-                            and not (skeep is not None and skeep[yy * G, xx * G]):
+                            and not (skeep is not None and skeep[yy * G, xx * G]) \
+                            and not (mkeep is not None and mkeep[yy * G, xx * G]):
                         self.via(xx * G, yy * G)
             cu |= np.array(self.cu) > 127
         cu |= np.array(self.art_cu) > 127
@@ -605,7 +614,7 @@ class Board:
         # ---- back: ground pour with the mirrored art as an inlay
         bcu = np.array(self.bcu) > 127
         if pour:
-            pb = ~self.b_gap & ~edge
+            pb = ~(self.b_gap | self.keepout) & ~edge
             pb = ndi.binary_opening(pb, iterations=int(mm(.12)))
             pb = self._drop_islands(pb)
             if back_hatch:
@@ -701,6 +710,10 @@ class Board:
         for x, y, d, _ in self.drills:
             r = mm(d) / 2; hd.ellipse([x - r, y - r, x + r, y + r], fill=255)
         self.HOLES = np.array(hh) > 127
+        # tenting proof: with tent_vias, no via centre may sit inside a front mask opening
+        vp = [(x, y) for x, y, _ in self.via_pts if inside(x, y, 0.3)]
+        self.exposed_vias = sum(1 for x, y in vp if 0 <= int(y) < H and 0 <= int(x) < W and MO[int(y), int(x)])
+        self.via_count = len(vp)
         self.CU, self.BCU, self.MO, self.BMO, self.SILK, self.BSILK = CU, BCU, MO, BMO, SILK, BSILK
 
     def layers(self):

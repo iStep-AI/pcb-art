@@ -377,6 +377,24 @@ class Misc(unittest.TestCase):
         self.assertIn("pip install", err.getvalue())
         self.assertIn("opencv-python-headless", err.getvalue())
 
+    def test_svg_helper_gets_absolute_path(self):
+        import logo_prep, shutil, subprocess
+        seen = []
+        real_which, real_run = shutil.which, subprocess.run
+        shutil.which = lambda n, *a, **k: "/bin/true" if n == "rsvg-convert" else None
+        subprocess.run = lambda c, **k: seen.append(c) or (_ for _ in ()).throw(OSError("stub"))
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                cwd = os.getcwd(); os.chdir(td)
+                try:
+                    with self.assertRaises(logo_prep.LogoError):
+                        logo_prep._svg_to_image("-evil.svg")
+                finally:
+                    os.chdir(cwd)
+        finally:
+            shutil.which, subprocess.run = real_which, real_run
+        self.assertTrue(seen and os.path.isabs(seen[0][-1]) and not seen[0][-1].startswith("-"), seen)
+
     def test_missing_file_is_clean_error(self):
         import logo_prep
         with self.assertRaises(logo_prep.LogoError):
@@ -388,6 +406,102 @@ class Misc(unittest.TestCase):
         self.assertTrue(lo < hi)
         lo2, hi2 = orderinfo.estimate_price(100, 100, "enig", "purple")
         self.assertTrue(lo2 > lo and hi2 > hi)
+
+
+@unittest.skipUnless(HAVE, WHY)
+class ArtKeepoutAndTenting(unittest.TestCase):
+    """art_region() must keep the pour out; --tent-vias must change the Gerber mask, not just the order sheet."""
+
+    def _board(self, tent=False, region=False):
+        from pcbfab import Board, mm
+        b = Board(40, 30, "green", seed=1, tent_vias=tent)
+        m = np.zeros((b.H, b.W), bool)
+        m[int(mm(10)):int(mm(20)), int(mm(15)):int(mm(25))] = True      # a 10 x 10 mm art block
+        if region:
+            b.art_region(m, 0.9)
+        b.via(mm(6), mm(6))
+        return b, m, mm
+
+    def test_art_region_keeps_pour_out_on_both_sides(self):
+        ctrl, m, mm = self._board(region=False)
+        ctrl.finalize(stitch_mm=3.0)
+        b, m, mm = self._board(region=True)
+        b.finalize(stitch_mm=3.0)
+        # control: pour is everywhere around the block's halo; with the region it must be empty there
+        from scipy import ndimage as ndi
+        halo = ndi.distance_transform_edt(~m) <= mm(0.9) - 2
+        self.assertGreater(int((ctrl.CU & halo).sum()), 1000, "control pour should fill the halo area")
+        self.assertEqual(int((b.CU & halo).sum()), 0, "front pour entered the art region halo")
+        self.assertEqual(int((b.BCU & halo).sum()), 0, "back pour entered the art region halo")
+        # pour still exists outside the keepout
+        self.assertGreater(int(b.CU.sum()), 10000)
+
+    def test_tented_via_has_no_mask_opening(self):
+        for tent in (False, True):
+            b, m, mm = self._board(tent=tent)
+            b.finalize(stitch_mm=3.0)
+            self.assertGreater(len(b.via_pts), 1)           # the explicit via + stitching vias
+            opened = sum(1 for x, y, _ in b.via_pts if b.MO[int(y), int(x)])
+            if tent:
+                self.assertEqual(opened, 0)
+                self.assertEqual(b.exposed_vias, 0)
+            else:
+                self.assertEqual(opened, len(b.via_pts))
+
+    def test_tent_vias_changes_the_gerber(self):
+        import logo_to_pcb, gerber_io
+        with tempfile.TemporaryDirectory() as td:
+            logo = make_logo(os.path.join(td, "ring.png"), transparent=True)
+            res = {}
+            for tent in (False, True):
+                out = os.path.join(td, f"t{int(tent)}")
+                s = logo_to_pcb.generate(logo, out, width_mm=40, mask="blue", finish="enig", text="TEST",
+                                         style="minimal", seed=3, name="ring", tent_vias=tent, quiet=True)
+                res[tent] = s
+                self.assertTrue(s["fab_ready"], s["report"])
+                gts = open(s["files"]["gerber_dir"] + "/ring.GTS").read()
+                res[tent, "gts"] = gts
+            open_, tented = res[False], res[True]
+            self.assertEqual(open_["order"]["via_covering"], "untented")
+            self.assertEqual(tented["order"]["via_covering"], "tented")
+            self.assertTrue(tented["checks"]["via_covering_matches_gerber"])
+            self.assertEqual(tented["checks"]["vias_with_mask_opening"], 0)
+            self.assertGreater(tented["checks"]["vias_total"], 0)
+            self.assertGreater(open_["checks"]["vias_with_mask_opening"], 0.95 * open_["checks"]["vias_total"])
+            self.assertNotEqual(res[False, "gts"], res[True, "gts"], "tenting did not change the solder-mask Gerber")
+
+
+@unittest.skipUnless(HAVE, WHY)
+class NoPromoInOutput(unittest.TestCase):
+    """v0.1.1: the skill must not tell the agent to append a promo line, and no tool output may carry one."""
+
+    ROOT = os.path.dirname(HERE)
+
+    def test_skill_and_readme_have_no_forced_cta(self):
+        for rel in ("skills/logo-to-pcb/SKILL.md", "README.md"):
+            with open(os.path.join(self.ROOT, rel)) as f:
+                t = f.read()
+            self.assertNotIn("istep.dev/book", t, rel)
+            self.assertNotIn("?ref=", t, rel)
+            self.assertNotIn("Want iStep to set this up", t, rel)
+        with open(os.path.join(self.ROOT, "skills/logo-to-pcb/SKILL.md")) as f:
+            self.assertIn("What this skill touches", f.read())
+
+    def test_generated_files_have_no_cta(self):
+        import logo_to_pcb
+        with tempfile.TemporaryDirectory() as td:
+            logo = make_logo(os.path.join(td, "ring.png"), transparent=True)
+            out = os.path.join(td, "o")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                logo_to_pcb.generate(logo, out, width_mm=40, mask="blue", text="TEST", style="minimal",
+                                     seed=3, name="ring")
+            blob = buf.getvalue()
+            for fn in ("order-settings.md", "summary.json"):
+                with open(os.path.join(out, fn)) as f:
+                    blob += f.read()
+            self.assertNotIn("istep.dev/book", blob)
+            self.assertNotIn("Want iStep", blob)
 
 
 if __name__ == "__main__":

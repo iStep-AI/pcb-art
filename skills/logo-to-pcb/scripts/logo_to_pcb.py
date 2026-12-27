@@ -199,7 +199,7 @@ def generate(image, out, width_mm=100.0, mask="green", finish="enig", text=None,
     # ---- 4. board + art
     W_px, H_px = int(mm(width_mm)), int(mm(H_mm))
     b = Board(width_mm, H_mm, mask if mask in ("green", "black", "purple", "blue", "red", "white") else "green",
-              seed=seed, corner_mm=corner)
+              seed=seed, corner_mm=corner, tent_vias=tent_vias)
     b.art_region(ART | ART[:, ::-1], 0.9)
 
     def ring_around(src, gap=0.32, width=0.48):
@@ -341,11 +341,26 @@ def generate(image, out, width_mm=100.0, mask="green", finish="enig", text=None,
     if n_drill != len({(round(x / PXMM, 3), round((H_px - y) / PXMM, 3)) for x, y, *_ in b.drills}):
         warnings.append("drill count in the Excellon file differs from the design")
 
+    # ---- 7b. via covering, proven on the files: does the F_Mask Gerber open (untented) or cover (tented) every via?
+    kept = {(round(x, 1), round(y, 1)) for x, y, *_ in b.drills}      # finalize() drops holes too near the edge
+    vp = [(int(x), int(y)) for x, y, _ in b.via_pts
+          if (round(x, 1), round(y, 1)) in kept and 0 <= int(y) < H_px and 0 <= int(x) < W_px]
+    vias_open = sum(1 for x, y in vp if rb["F_Mask"][y, x])
+    vias_total = len(vp)
+    if tent_vias:
+        tenting_ok = vias_open == 0
+        if not tenting_ok:
+            warnings.append(f"--tent-vias: {vias_open} of {vias_total} vias still have a mask opening in the Gerber; do not order as tented.")
+    else:
+        tenting_ok = vias_open >= 0.95 * vias_total
+        if not tenting_ok:
+            warnings.append(f"{vias_total - vias_open} of {vias_total} vias are covered by mask although untented was requested.")
+
     # ---- 8. DRC on the read-back layers
     say("running design-rule check on the Gerber files ...")
     res = drcmod.run_drc(rb, drills_mm, (width_mm, H_mm, corner))
     report = drcmod.format_report(res)
-    fab_ready = bool(res.ok and outline_ok and fmt_ok and readback_ok)
+    fab_ready = bool(res.ok and outline_ok and fmt_ok and readback_ok and tenting_ok)
     say(report)
 
     # ---- 9. previews from the read-back files
@@ -381,7 +396,8 @@ def generate(image, out, width_mm=100.0, mask="green", finish="enig", text=None,
         logo=dict(polarity=finfo["polarity"], tones=tinfo["tones"], clean_report=repo),
         counts=dict(drills=n_drill),
         drc=res.summary(), report=report,
-        checks=dict(outline_matches_width=outline_ok, file_format_ok=bool(fmt_ok), readback_iou=agree, readback_gross_mismatch_px=gross),
+        checks=dict(via_covering_matches_gerber=bool(tenting_ok), vias_total=vias_total, vias_with_mask_opening=vias_open,
+                    outline_matches_width=outline_ok, file_format_ok=bool(fmt_ok), readback_iou=agree, readback_gross_mismatch_px=gross),
         warnings=warnings,
         files=dict(zip=zip_path, front_preview=prev_f, back_preview=prev_b, order_settings=os.path.join(out, "order-settings.md"),
                    gerber_dir=gdir, drc_overlay=overlay, layers={k: os.path.basename(v) for k, v in files.items()}),
