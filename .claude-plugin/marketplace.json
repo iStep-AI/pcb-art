@@ -1,0 +1,8 @@
+{
+  "name": "istep-pcb-art",
+  "description": "iStep Logo to PCB: turn a logo into a circuit-board art board you can order.",
+  "owner": { "name": "iStep", "url": "https://istep.dev" },
+  "plugins": [
+    { "name": "pcb-art", "source": "./", "description": "Turn any logo into PCB art: Gerbers, previews, order settings and a design-rule check. An art board, not a working circuit." }
+  ]
+}

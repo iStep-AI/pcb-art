@@ -1,0 +1,11 @@
+{
+  "name": "pcb-art",
+  "displayName": "iStep Logo to PCB",
+  "version": "0.1.0",
+  "description": "Turn any logo or image into circuit-board artwork you can order: gold ENIG art, colored solder mask, silkscreen, decorative traces. Fab-ready Gerbers, front/back previews rendered from the files, exact JLCPCB/PCBWay order settings and a built-in design-rule check. An art board, not a working circuit. Free, by iStep.",
+  "author": { "name": "iStep", "url": "https://istep.dev" },
+  "homepage": "https://github.com/iStep-AI/pcb-art",
+  "repository": "https://github.com/iStep-AI/pcb-art",
+  "license": "MIT",
+  "keywords": ["pcb", "pcb-art", "gerber", "jlcpcb", "pcbway", "logo", "circuit-board", "hardware", "maker", "enig"]
+}
