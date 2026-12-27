@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2 (2026-12-27)
+- Republish of 0.1.1 without stray Python bytecode (.pyc) files, which ClawHub cannot scan. No code change.
+
 ## 0.1.1 (2026-12-27)
 - Removed promotional sign-off from agent output (SKILL.md no longer asks for a closing line; README has one plain "Made by iStep" line).
 - `art_region()` now really keeps the copper pour out of the art halo on both sides (it only reserved part placement before).
